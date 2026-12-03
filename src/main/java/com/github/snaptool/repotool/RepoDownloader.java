@@ -7,6 +7,8 @@ import java.io.FileNotFoundException;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.InetAddress;
 import java.net.MalformedURLException;
 import java.net.URL;
 import java.net.URLConnection;
@@ -25,6 +27,7 @@ import java.util.zip.GZIPInputStream;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 
+import javax.xml.XMLConstants;
 import javax.xml.parsers.DocumentBuilderFactory;
 import javax.xml.parsers.ParserConfigurationException;
 
@@ -67,11 +70,18 @@ public class RepoDownloader {
                 int sz = f.getSize();
                 if (sz < 0) {
                     // Try to fetch size if not already set
+                    URLConnection conn = null;
                     try {
-                        URLConnection conn = f.getFullURL().openConnection();
+                        conn = openSecureConnection(f.getFullURL());
                         sz = conn.getContentLength();
                         f.m_size = sz;
-                    } catch (Exception ex) { sz = 0; }
+                    } catch (Exception ex) {
+                        sz = 0;
+                    } finally {
+                        if (conn instanceof HttpURLConnection) {
+                            ((HttpURLConnection) conn).disconnect();
+                        }
+                    }
                 }
                 total += Math.max(sz, 0);
             }
@@ -137,7 +147,7 @@ public class RepoDownloader {
                 });
                 URLConnection in = null;
                 try (FileOutputStream fos = new FileOutputStream(ret)) {
-                    in = getFullURL().openConnection();
+                    in = openSecureConnection(getFullURL());
                     m_size = in.getContentLength();
                     final InputStream src = in.getInputStream();
                     final byte[] buf = new byte[1024 * 1024];
@@ -167,6 +177,10 @@ public class RepoDownloader {
                     }
                     m_status = FStatus.DOWNLOAD_COMPLETE;
                     fireFileStatusChange(this, m_status);
+                } finally {
+                    if (in instanceof HttpURLConnection) {
+                        ((HttpURLConnection) in).disconnect();
+                    }
                 }
                 return m_file = ret;
             }
@@ -362,50 +376,200 @@ public class RepoDownloader {
         }
     }
 
-    public SortedSet<RepoFile> getFiles() throws IOException, SAXException, ParserConfigurationException {
-        String url = m_url;
-        final SortedSet<RepoFile> ret = new TreeSet<RepoFile>();
+    public static DocumentBuilderFactory createSecureDocumentBuilderFactory() throws ParserConfigurationException {
+        DocumentBuilderFactory dbf = DocumentBuilderFactory.newInstance();
+        dbf.setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true);
+        dbf.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
+        dbf.setFeature("http://xml.org/sax/features/external-general-entities", false);
+        dbf.setFeature("http://xml.org/sax/features/external-parameter-entities", false);
+        dbf.setFeature("http://apache.org/xml/features/nonvalidating/load-external-dtd", false);
+        dbf.setXIncludeAware(false);
+        dbf.setExpandEntityReferences(false);
         try {
-            final RepoFile repomd = new RepoFile("repodata/repomd.xml");
-            final File repomdFile = repomd.download();
-            ret.add(repomd);
+            dbf.setAttribute(XMLConstants.ACCESS_EXTERNAL_DTD, "");
+            dbf.setAttribute(XMLConstants.ACCESS_EXTERNAL_SCHEMA, "");
+        } catch (IllegalArgumentException ignored) {
+            // Some parsers/JDKs may not support these attributes
+        }
+        return dbf;
+    }
 
-            final Document doc = DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(repomdFile);
-            final NodeList locationElements = doc.getElementsByTagName("location");
-            RepoFile fileList = null;
+    public static boolean isPrivateOrLocalAddress(InetAddress addr) {
+        if (addr.isLoopbackAddress() ||
+            addr.isAnyLocalAddress() ||
+            addr.isLinkLocalAddress() ||
+            addr.isSiteLocalAddress() ||
+            addr.isMulticastAddress()) {
+            return true;
+        }
+        byte[] bytes = addr.getAddress();
+        if (bytes.length == 4) {
+            int b0 = bytes[0] & 0xFF;
+            int b1 = bytes[1] & 0xFF;
+            // 0.0.0.0/8
+            if (b0 == 0) return true;
+            // 100.64.0.0/10 (Carrier-Grade NAT)
+            if (b0 == 100 && (b1 >= 64 && b1 <= 127)) return true;
+            // 192.0.0.0/24 (IETF Protocol Assignments)
+            if (b0 == 192 && b1 == 0 && (bytes[2] & 0xFF) == 0) return true;
+            // 198.18.0.0/15 (Benchmarking)
+            if (b0 == 198 && (b1 == 18 || b1 == 19)) return true;
+            // 240.0.0.0/4 (Reserved)
+            if (b0 >= 240) return true;
+        } else if (bytes.length == 16) {
+            // IPv6 Unique Local Address fc00::/7
+            if ((bytes[0] & 0xFE) == 0xFC) return true;
+        }
+        return false;
+    }
 
-            for (int i = 0; i < locationElements.getLength(); ++i) {
-                final Node locationElement = locationElements.item(i);
-                final NamedNodeMap attrs = locationElement.getAttributes();
-                if (null == attrs) {
-                    continue;
-                }
-                final Node href = attrs.getNamedItem("href");
-                final RepoFile thisEntry = new RepoFile(href.getNodeValue());
-                ret.add(thisEntry);
-                if (href.getNodeValue().endsWith("-primary.xml.gz")) {
-                    fileList = thisEntry;
+    public static boolean isLocalOrPrivateUrl(URL url) {
+        String host = url.getHost();
+        if (host == null || host.isEmpty()) {
+            return false;
+        }
+        if (host.equalsIgnoreCase("localhost") || host.endsWith(".localhost") ||
+            host.equalsIgnoreCase("127.0.0.1") || host.equals("::1") || host.equals("[::1]")) {
+            return true;
+        }
+        try {
+            InetAddress[] addresses = InetAddress.getAllByName(host);
+            for (InetAddress addr : addresses) {
+                if (isPrivateOrLocalAddress(addr)) {
+                    return true;
                 }
             }
-            if (null == fileList) {
-                throw new IOException("Can't determine file list");
+        } catch (Exception e) {
+            // Host cannot be resolved yet
+        }
+        return false;
+    }
+
+    public static URLConnection openSecureConnection(URL initialUrl) throws IOException {
+        return openSecureConnection(initialUrl, 5);
+    }
+
+    public static URLConnection openSecureConnection(URL initialUrl, int maxRedirects) throws IOException {
+        URL currentUrl = initialUrl;
+        boolean initialIsLocal = isLocalOrPrivateUrl(initialUrl);
+
+        for (int redirectCount = 0; redirectCount <= maxRedirects; redirectCount++) {
+            URLConnection connection = currentUrl.openConnection();
+            if (!(connection instanceof HttpURLConnection)) {
+                return connection;
             }
-            try (GZIPInputStream fileListXmlStream = new GZIPInputStream(new FileInputStream(fileList.download()))) {
-                final Document primaryXmlDoc = DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(fileListXmlStream);
-                final NodeList children = primaryXmlDoc.getElementsByTagName("location");
-                for (int i = 0; i < children.getLength(); ++i) {
-                    final Node child = children.item(i);
-                    final Node childHref = child.getAttributes().getNamedItem("href");
-                    if (null != childHref) {
-                        ret.add(new RepoFile(childHref.getNodeValue()));
+
+            HttpURLConnection httpConn = (HttpURLConnection) connection;
+            httpConn.setInstanceFollowRedirects(false);
+            httpConn.setConnectTimeout(15000);
+            httpConn.setReadTimeout(30000);
+
+            int responseCode = httpConn.getResponseCode();
+            if (responseCode == HttpURLConnection.HTTP_MOVED_PERM ||
+                responseCode == HttpURLConnection.HTTP_MOVED_TEMP ||
+                responseCode == HttpURLConnection.HTTP_SEE_OTHER ||
+                responseCode == 307 ||
+                responseCode == 308) {
+
+                String location = httpConn.getHeaderField("Location");
+                if (location == null || location.trim().isEmpty()) {
+                    httpConn.disconnect();
+                    throw new IOException("Redirect status " + responseCode + " received without Location header for URL: " + currentUrl);
+                }
+
+                URL targetUrl;
+                try {
+                    targetUrl = new URL(currentUrl, location);
+                } catch (MalformedURLException e) {
+                    httpConn.disconnect();
+                    throw new IOException("Invalid redirect Location: " + location + " from URL: " + currentUrl, e);
+                }
+
+                // Disallow scheme downgrade (https -> http)
+                if ("https".equalsIgnoreCase(currentUrl.getProtocol()) && "http".equalsIgnoreCase(targetUrl.getProtocol())) {
+                    httpConn.disconnect();
+                    throw new IOException("HTTPS to HTTP redirect blocked: " + currentUrl + " -> " + targetUrl);
+                }
+
+                // Check protocol
+                String protocol = targetUrl.getProtocol().toLowerCase();
+                if (!protocol.equals("http") && !protocol.equals("https")) {
+                    httpConn.disconnect();
+                    throw new IOException("Unsupported redirect protocol: " + protocol);
+                }
+
+                // Validate destination host / address
+                boolean targetIsLocal = isLocalOrPrivateUrl(targetUrl);
+                if (!initialIsLocal && targetIsLocal) {
+                    httpConn.disconnect();
+                    throw new IOException("Redirect to local/private address blocked: " + targetUrl + " from " + currentUrl);
+                }
+                if (initialIsLocal && targetIsLocal) {
+                    // When initial is local, redirect must be same host and port
+                    boolean sameHost = targetUrl.getHost().equalsIgnoreCase(currentUrl.getHost());
+                    int port1 = currentUrl.getPort() != -1 ? currentUrl.getPort() : currentUrl.getDefaultPort();
+                    int port2 = targetUrl.getPort() != -1 ? targetUrl.getPort() : targetUrl.getDefaultPort();
+                    if (!sameHost || port1 != port2) {
+                        httpConn.disconnect();
+                        throw new IOException("Cross-origin local redirect blocked: " + targetUrl + " from " + currentUrl);
                     }
                 }
+
+                httpConn.disconnect();
+                currentUrl = targetUrl;
+                continue;
             }
-        } 
-        catch (Exception ex) {
+
+            if (responseCode == HttpURLConnection.HTTP_OK) {
+                return httpConn;
+            } else {
+                httpConn.disconnect();
+                throw new IOException("HTTP request failed with status code " + responseCode + " for URL: " + currentUrl);
+            }
+        }
+
+        throw new IOException("Too many redirects (exceeded " + maxRedirects + ") for URL: " + initialUrl);
+    }
+
+    public SortedSet<RepoFile> getFiles() throws IOException, SAXException, ParserConfigurationException {
+        final SortedSet<RepoFile> ret = new TreeSet<RepoFile>();
+        final RepoFile repomd = new RepoFile("repodata/repomd.xml");
+        final File repomdFile = repomd.download();
+        ret.add(repomd);
+
+        DocumentBuilderFactory dbf = createSecureDocumentBuilderFactory();
+        final Document doc = dbf.newDocumentBuilder().parse(repomdFile);
+        final NodeList locationElements = doc.getElementsByTagName("location");
+        RepoFile fileList = null;
+
+        for (int i = 0; i < locationElements.getLength(); ++i) {
+            final Node locationElement = locationElements.item(i);
+            final NamedNodeMap attrs = locationElement.getAttributes();
+            if (null == attrs) {
+                continue;
+            }
+            final Node href = attrs.getNamedItem("href");
+            final RepoFile thisEntry = new RepoFile(href.getNodeValue());
+            ret.add(thisEntry);
+            if (href.getNodeValue().endsWith("-primary.xml.gz")) {
+                fileList = thisEntry;
+            }
+        }
+        if (null == fileList) {
+            throw new IOException("Can't determine file list");
+        }
+        try (GZIPInputStream fileListXmlStream = new GZIPInputStream(new FileInputStream(fileList.download()))) {
+            final Document primaryXmlDoc = dbf.newDocumentBuilder().parse(fileListXmlStream);
+            final NodeList children = primaryXmlDoc.getElementsByTagName("location");
+            for (int i = 0; i < children.getLength(); ++i) {
+                final Node child = children.item(i);
+                final Node childHref = child.getAttributes().getNamedItem("href");
+                if (null != childHref) {
+                    ret.add(new RepoFile(childHref.getNodeValue()));
+                }
+            }
         }
         return ret;
-
     }
     public void saveToZip(final File _dest) throws FileNotFoundException, IOException, SAXException, ParserConfigurationException {
         final SortedSet<RepoFile> files = getFiles();

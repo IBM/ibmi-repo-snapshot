@@ -206,6 +206,10 @@ public class RpmRepoTool {
             portOption.setRequired(false);
             opts.addOption(portOption);
 
+            Option allowNetworkOption = new Option(null, "allow-network", false, "Bind Jetty server to all network interfaces (0.0.0.0) instead of localhost (127.0.0.1)");
+            allowNetworkOption.setRequired(false);
+            opts.addOption(allowNetworkOption);
+
             Option hostOption = new Option(null, "host", true, "Host/IP to use in generated .repo files (default: localhost)");
             hostOption.setRequired(false);
             opts.addOption(hostOption);
@@ -373,7 +377,8 @@ public class RpmRepoTool {
 
 
                 int port = Integer.parseInt(cmd.getOptionValue("port", "9000"));
-                JettyServer server = new JettyServer(port, extractedDir);
+                String bindAddress = cmd.hasOption("allow-network") ? "0.0.0.0" : "127.0.0.1";
+                JettyServer server = new JettyServer(bindAddress, port, extractedDir);
                 server.start();
 
             }
@@ -389,8 +394,9 @@ public class RpmRepoTool {
             // Start Jetty server only if it was not started in serve-existing mode
             if (serveWithJetty && !adminGuiView && !useServeExisting && !userGuiView) {
                 int port = Integer.parseInt(cmd.getOptionValue("port", "9000"));
+                String bindAddress = cmd.hasOption("allow-network") ? "0.0.0.0" : "127.0.0.1";
                 if (extractedDir != null) {
-                    JettyServer server = new JettyServer(port, extractedDir);
+                    JettyServer server = new JettyServer(bindAddress, port, extractedDir);
                     server.start();
                 } else {
                     System.err.println("Error: extractedDir is not set. Jetty will not start.");

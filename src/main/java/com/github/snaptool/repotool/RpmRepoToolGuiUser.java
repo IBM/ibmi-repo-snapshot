@@ -14,6 +14,7 @@ public class RpmRepoToolGuiUser extends JFrame {
     private JLabel lblHttpServerStatus;
     private JettyServer httpServer;
     private JCheckBox chkInstallRepos;
+    private JCheckBox chkAllowNetwork;
     private JLabel lblInstallTarget;
 
     public RpmRepoToolGuiUser() {
@@ -48,6 +49,8 @@ public class RpmRepoToolGuiUser extends JFrame {
             }
         });
         chkInstallRepos = new JCheckBox("Install .repo files");
+        chkAllowNetwork = new JCheckBox("Allow network access (0.0.0.0)");
+        chkAllowNetwork.setToolTipText("When checked, binds to all interfaces (0.0.0.0). When unchecked, binds to localhost (127.0.0.1).");
         lblInstallTarget = new JLabel("/QOpenSys/etc/yum/repos.d");
         servingPanel.add(new JLabel("Port:"));
         servingPanel.add(txtPort);
@@ -55,7 +58,9 @@ public class RpmRepoToolGuiUser extends JFrame {
         servingPanel.add(lblHttpServerStatus);
         servingPanel.add(Box.createHorizontalStrut(15));
         servingPanel.add(btnStopHttpServer);
-        servingPanel.add(Box.createHorizontalStrut(65));
+        servingPanel.add(Box.createHorizontalStrut(15));
+        servingPanel.add(chkAllowNetwork);
+        servingPanel.add(Box.createHorizontalStrut(30));
         servingPanel.add(chkInstallRepos);
         servingPanel.add(Box.createHorizontalStrut(15));
         servingPanel.add(new JLabel("Target:"));
@@ -200,7 +205,8 @@ public class RpmRepoToolGuiUser extends JFrame {
                         try { httpServer.stop(); } catch (Exception ignored) {}
                         httpServer = null;
                     }
-                    httpServer = new JettyServer(port, extractDir);
+                    String bindHost = chkAllowNetwork.isSelected() ? "0.0.0.0" : "127.0.0.1";
+                    httpServer = new JettyServer(bindHost, port, extractDir);
                     new Thread(() -> {
                         try {
                             httpServer.start();

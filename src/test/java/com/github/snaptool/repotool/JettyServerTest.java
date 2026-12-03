@@ -36,6 +36,11 @@ public class JettyServerTest {
         try {
             JettyServer server = new JettyServer(9001, tempDir);
             assertNotNull(server);
+            assertEquals("127.0.0.1", server.getHost());
+
+            JettyServer serverNetwork = new JettyServer("0.0.0.0", 9001, tempDir);
+            assertNotNull(serverNetwork);
+            assertEquals("0.0.0.0", serverNetwork.getHost());
         } finally {
             Files.deleteIfExists(tempDir);
         }

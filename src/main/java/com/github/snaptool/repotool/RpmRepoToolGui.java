@@ -22,7 +22,8 @@ public class RpmRepoToolGui extends JFrame {
 	private JLabel lblHttpServerStatus;
 	private JettyServer httpServer;
 	private JCheckBox chkInstallRepos;
-	private JLabel lblInstallTarget;
+	private JCheckBox chkAllowNetwork;
+	private static final String YUM_REPOS_DIR = "/QOpenSys/etc/yum/repos.d";
 
 	// Defines the table and model used to display download progress
 	private JTable tblProgress;
@@ -75,7 +76,8 @@ public class RpmRepoToolGui extends JFrame {
 		   });
 
 		chkInstallRepos = new JCheckBox("Install .repo files");
-		lblInstallTarget = new JLabel("/QOpenSys/etc/yum/repos.d");
+		chkAllowNetwork = new JCheckBox("Allow network access (0.0.0.0)");
+		chkAllowNetwork.setToolTipText("When checked, binds to all interfaces (0.0.0.0). When unchecked, binds to localhost (127.0.0.1).");
 
 
 
@@ -99,11 +101,10 @@ public class RpmRepoToolGui extends JFrame {
 		servingPanel.add(lblHttpServerStatus);
 		servingPanel.add(Box.createHorizontalStrut(15));
 		servingPanel.add(btnStopHttpServer);
-		servingPanel.add(Box.createHorizontalStrut(65));
-		servingPanel.add(chkInstallRepos);
 		servingPanel.add(Box.createHorizontalStrut(15));
-		servingPanel.add(new JLabel("Target:"));
-		servingPanel.add(lblInstallTarget);
+		servingPanel.add(chkAllowNetwork);
+		servingPanel.add(Box.createHorizontalStrut(30));
+		servingPanel.add(chkInstallRepos);
 
 
 		// Section for existing repo zips dropdown
@@ -153,7 +154,7 @@ public class RpmRepoToolGui extends JFrame {
 	public static class ProgressBarRenderer extends JProgressBar implements javax.swing.table.TableCellRenderer {
 		public ProgressBarRenderer() {
 			super(0, 100);
-			setStringPainted(false);
+			setStringPainted(true);
 		}
 		@Override
 		public Component getTableCellRendererComponent(JTable table, Object value,
@@ -220,16 +221,16 @@ public class RpmRepoToolGui extends JFrame {
 				totalBytesList.set(row, totalBytes);
 			}
 		}
-		public void addDownloadedBytes(int row, long bytes) {
+		public void setDownloadedBytes(int row, long bytes) {
 			if (row >= 0 && row < downloadedBytesList.size()) {
-				downloadedBytesList.set(row, downloadedBytesList.get(row) + bytes);
+				downloadedBytesList.set(row, bytes);
 				updateOverallProgress(row);
 			}
 		}
 		public void updateOverallProgress(int row) {
 			long total = totalBytesList.get(row);
 			long downloaded = downloadedBytesList.get(row);
-			int percent = (total > 0) ? (int)((downloaded * 100) / total) : 0;
+			int percent = (total > 0) ? (int)Math.min(100, (downloaded * 100) / total) : 0;
 			rows.get(row)[4] = percent;
 			fireTableRowsUpdated(row, row);
 		}
@@ -291,8 +292,8 @@ public class RpmRepoToolGui extends JFrame {
 								"Installing .repo files is only supported on IBM i. Skipping installation.",
 								"Install Skipped", JOptionPane.INFORMATION_MESSAGE));
 						} else {
-							String targetFinal = "/QOpenSys/etc/yum/repos.d";
-							boolean systemTarget = "/QOpenSys/etc/yum/repos.d".equals(targetFinal) || targetFinal.startsWith("/etc/") || targetFinal.startsWith("/QOpenSys/etc/");
+							String targetFinal = YUM_REPOS_DIR;
+							boolean systemTarget = YUM_REPOS_DIR.equals(targetFinal) || targetFinal.startsWith("/etc/") || targetFinal.startsWith("/QOpenSys/etc/");
 							if (systemTarget && !com.github.snaptool.repotool.RepoUtils.isRunningAsRoot()) {
 								int r = JOptionPane.showConfirmDialog(RpmRepoToolGui.this,
 									"You are not running as root. Installing to " + targetFinal + " will likely fail. Continue?",
@@ -332,7 +333,8 @@ public class RpmRepoToolGui extends JFrame {
 						   try { httpServer.stop(); } catch (Exception ignored) {}
 						   httpServer = null;
 					   }
-					   httpServer = new JettyServer(port, extractDir);
+					   String bindHost = chkAllowNetwork.isSelected() ? "0.0.0.0" : "127.0.0.1";
+					   httpServer = new JettyServer(bindHost, port, extractDir);
 					   new Thread(() -> {
 						   try {
 							   httpServer.start();
@@ -395,8 +397,8 @@ public class RpmRepoToolGui extends JFrame {
 								"Installing .repo files is only supported on IBM i. Skipping installation.",
 								"Install Skipped", JOptionPane.INFORMATION_MESSAGE));
 						} else {
-							String targetFinal = "/QOpenSys/etc/yum/repos.d";
-							boolean systemTarget = "/QOpenSys/etc/yum/repos.d".equals(targetFinal) || targetFinal.startsWith("/etc/") || targetFinal.startsWith("/QOpenSys/etc/");
+							String targetFinal = YUM_REPOS_DIR;
+							boolean systemTarget = YUM_REPOS_DIR.equals(targetFinal) || targetFinal.startsWith("/etc/") || targetFinal.startsWith("/QOpenSys/etc/");
 							if (systemTarget && !com.github.snaptool.repotool.RepoUtils.isRunningAsRoot()) {
 								int r = JOptionPane.showConfirmDialog(RpmRepoToolGui.this,
 									"You are not running as root. Installing to " + targetFinal + " will likely fail. Continue?",
@@ -436,7 +438,8 @@ public class RpmRepoToolGui extends JFrame {
 						try { httpServer.stop(); } catch (Exception ignored) {}
 						httpServer = null;
 					}
-					httpServer = new JettyServer(port, extractDir);
+					String bindHost = chkAllowNetwork.isSelected() ? "0.0.0.0" : "127.0.0.1";
+					httpServer = new JettyServer(bindHost, port, extractDir);
 					new Thread(() -> {
 						try {
 							httpServer.start();
@@ -510,7 +513,7 @@ public class RpmRepoToolGui extends JFrame {
 									progressModel.updateStatus(row, "Downloading...");
 									progressModel.updateCurrentFile(row, fileName);
 									progressModel.setTotalBytes(row, totalBytesForRepo);
-									progressModel.addDownloadedBytes(row, bytesDownloaded);
+									progressModel.setDownloadedBytes(row, bytesDownloaded);
 								});
 							});
 							synchronized (downloaders) { downloaders.add(dl); }
@@ -552,8 +555,8 @@ public class RpmRepoToolGui extends JFrame {
 								"Installing .repo files is only supported on IBM i. Skipping installation.",
 								"Install Skipped", JOptionPane.INFORMATION_MESSAGE));
 						} else {
-							String targetFinal = "/QOpenSys/etc/yum/repos.d";
-							boolean systemTarget = "/QOpenSys/etc/yum/repos.d".equals(targetFinal) || targetFinal.startsWith("/etc/") || targetFinal.startsWith("/QOpenSys/etc/");
+							String targetFinal = YUM_REPOS_DIR;
+							boolean systemTarget = YUM_REPOS_DIR.equals(targetFinal) || targetFinal.startsWith("/etc/") || targetFinal.startsWith("/QOpenSys/etc/");
 							if (systemTarget && !com.github.snaptool.repotool.RepoUtils.isRunningAsRoot()) {
 								int r = JOptionPane.showConfirmDialog(RpmRepoToolGui.this,
 									"You are not running as root. Installing to " + targetFinal + " will likely fail. Continue?",

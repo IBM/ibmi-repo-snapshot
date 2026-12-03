@@ -6,6 +6,7 @@ import java.io.InputStream;
 import java.util.HashMap;
 import java.util.Map;
 
+import org.yaml.snakeyaml.LoaderOptions;
 import org.yaml.snakeyaml.Yaml;
 import org.yaml.snakeyaml.constructor.Constructor;
 
@@ -41,17 +42,17 @@ public class RpmConfigParser {
 
     
     private void parseConfig() throws Exception {
-        Yaml configYaml = new Yaml(new Constructor(Repo.class));
-        InputStream inputStream = new FileInputStream(new File(m_config));
+        Yaml configYaml = new Yaml(new Constructor(Repo.class, new LoaderOptions()));
         m_repoCount = 0;
-        for (Object repo : configYaml.loadAll(inputStream)) {
-            if (repo == null) {
-                continue;
+        try (InputStream inputStream = new FileInputStream(new File(m_config))) {
+            for (Object repo : configYaml.loadAll(inputStream)) {
+                if (repo == null) {
+                    continue;
+                }
+                m_repos.put(m_repoCount, (Repo) repo);
+                m_repoCount++;
             }
-            m_repos.put(m_repoCount, (Repo) repo);
-            m_repoCount++;
         }
-
     }
     
 }

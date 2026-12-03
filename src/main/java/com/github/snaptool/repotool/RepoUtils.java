@@ -240,10 +240,8 @@ public class RepoUtils {
             return false;
         }
 
-        String sql = String.format(
-            "SELECT SPECIAL_AUTHORITIES FROM QSYS2.USER_INFO WHERE AUTHORIZATION_NAME = '%s'", currentUser.toUpperCase()
-        );
-        System.out.println("[DEBUG] Running SQL via JDBC: " + sql);
+        String sql = "SELECT SPECIAL_AUTHORITIES FROM QSYS2.USER_INFO WHERE AUTHORIZATION_NAME = ?";
+        System.out.println("[DEBUG] Running SQL via JDBC: " + sql + " [param: " + currentUser.toUpperCase() + "]");
         
         try {
             // Load IBM i JDBC driver
@@ -251,15 +249,16 @@ public class RepoUtils {
             
             // Connect to local database
             try (java.sql.Connection conn = java.sql.DriverManager.getConnection("jdbc:as400:localhost");
-                 java.sql.Statement stmt = conn.createStatement();
-                 java.sql.ResultSet rs = stmt.executeQuery(sql)) {
-                
-                if (rs.next()) {
-                    String authorities = rs.getString(1);
-                    System.out.println("[DEBUG] JDBC result: " + authorities);
-                    boolean hasAllobj = authorities != null && authorities.toUpperCase().contains("*ALLOBJ");
-                    System.out.println("[DEBUG] Has *ALLOBJ: " + hasAllobj);
-                    return hasAllobj;
+                 java.sql.PreparedStatement stmt = conn.prepareStatement(sql)) {
+                stmt.setString(1, currentUser.toUpperCase());
+                try (java.sql.ResultSet rs = stmt.executeQuery()) {
+                    if (rs.next()) {
+                        String authorities = rs.getString(1);
+                        System.out.println("[DEBUG] JDBC result: " + authorities);
+                        boolean hasAllobj = authorities != null && authorities.toUpperCase().contains("*ALLOBJ");
+                        System.out.println("[DEBUG] Has *ALLOBJ: " + hasAllobj);
+                        return hasAllobj;
+                    }
                 }
             }
         } catch (ClassNotFoundException e) {
